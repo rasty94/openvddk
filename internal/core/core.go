@@ -137,14 +137,10 @@ type Disk struct {
 	// managed object ID and the disk path), for the metadata calls.
 	ds, dpath string
 	md        metadata
-	// vm, snapshot, devKey and top locate the disk for vCenter's allocation
-	// map (D-0035): the source VM, the snapshot (empty: the current state
-	// of a powered-off VM), the disk's device key and whether the path is
-	// the snapshot point's own file.
-	vm, snapshot string
-	devKey       int32
-	top          bool
-	alloc        allocation
+	// vm is the source VM, for the NFC ticket of the allocation query
+	// (D-0036).
+	vm    string
+	alloc allocation
 	// writeMode is the I/O mode of the first write call on the handle
 	// (0 none, 1 synchronous, 2 asynchronous); a later write in the other
 	// mode is refused as the reference refuses it (A15).
@@ -257,13 +253,41 @@ func namesSAN(skipped []string) bool {
 // errNotVMwareVM: HotAdd cannot work because this machine is not a VMware
 // virtual machine; Open goes on to the next listed transport, and when
 // none is left the reference answers VIX_E_FAIL (NBD-0021).
-var errNotVMwareVM = errors.New("hotadd needs a VMware virtual machine; this machine is not one")
+var errNotVMwareVM = errors.New("HotAdd works only from a VMware virtual machine; this machine is not one")
 
 // errHotAddNeedsVCenter: on a connection to an ESXi host (no vCenter) HotAdd
-// is not used in this version; Open goes on to the next listed transport,
-// and when none is left it fails with VIX_E_FILE_ACCESS_ERROR, the answer
-// for "no transport for this disk" (D-0052).
-var errHotAddNeedsVCenter = fmt.Errorf("%w: HotAdd is used only through vCenter in this version; this connection is to an ESXi host (D-0052)", hotadd.ErrUnavailable)
+// is not used; Open goes on to the next listed transport, and when none is
+// left it fails with VIX_E_FILE_ACCESS_ERROR, the answer for "no transport
+// for this disk" (D-0052). The text promises nothing about later versions.
+var errHotAddNeedsVCenter error = hotAddSkip("HotAdd is available only through vCenter, not on a direct connection to an ESXi host")
+
+// hotAddSkip is a reason HotAdd is not used that counts as
+// hotadd.ErrUnavailable (Open goes on, 13 when no transport is left) while
+// its text stays one plain sentence for the log.
+type hotAddSkip string
+
+func (e hotAddSkip) Error() string        { return string(e) }
+func (e hotAddSkip) Is(target error) bool { return target == hotadd.ErrUnavailable }
+
+// logTransportFailure logs why a listed transport was not used for a disk;
+// next holds the transports listed after m. HotAdd skipped because this
+// machine is not a VMware virtual machine, or because the connection is to
+// an ESXi host, is a quiet note on the log callback naming the next
+// transport: the reference says nothing then, and nbdkit prints warnings as
+// errors (a skipped HotAdd under virt-v2v's default list showed as two error
+// lines per disk). As the last listed transport it stays a warning; every
+// other failure is a warning.
+func logTransportFailure(m transport.Mode, err error, next []transport.Mode) {
+	skip := m == transport.HotAdd && (errors.Is(err, errNotVMwareVM) || errors.Is(err, errHotAddNeedsVCenter))
+	switch {
+	case skip && len(next) > 0:
+		logx.OpenEx.Infof("%v. Trying the next listed transport: %s.", err, next[0])
+	case skip:
+		logx.OpenEx.Warnf("%v. No other transport is listed.", err)
+	default:
+		logx.OpenEx.Warnf("transport %s: %v", m, err)
+	}
+}
 
 // onVMwareVM reports whether this machine is a VMware virtual machine, from
 // the firmware's system vendor (DMI). A variable for tests.
@@ -580,7 +604,7 @@ func open(ch uint64, path string, flags uint32) (uint64, error) {
 	}
 
 	var lastErr error
-	for _, m := range c.modes {
+	for i, m := range c.modes {
 		var d *Disk
 		switch m {
 		case transport.HotAdd:
@@ -619,7 +643,7 @@ func open(ch uint64, path string, flags uint32) (uint64, error) {
 			}
 			return h, nil
 		}
-		logx.OpenEx.Warnf("transport %s: %v", m, err)
+		logTransportFailure(m, err, c.modes[i+1:])
 		lastErr = err
 		if m == transport.NBDSSL && nbdsslToNBD(c.listed, c.modes, err) {
 			logx.OpenEx.Warnf("%s: NBDSSL is not available for this session; the transport list allows NBD, which carries the data without encryption", path)
@@ -687,8 +711,7 @@ func openHotAdd(ctx context.Context, c *Connection, sess *vsphere.Session, det v
 		return nil, err
 	}
 	return &Disk{conn: c, mode: transport.HotAdd, path: path, att: att, sectors: uint64(det.CapacityBytes / 512), info: info, ds: det.Datastore, dpath: det.Path,
-		vm: det.VM, snapshot: det.Snapshot, devKey: det.Key, top: det.Top,
-		readOnly: true, opened: time.Now(), stats: readStats{nextMark: progressStep}}, nil
+		vm: det.VM, readOnly: true, opened: time.Now(), stats: readStats{nextMark: progressStep}}, nil
 }
 
 // infoFrom builds GetInfo for a HotAdd open from the disk's descriptors
@@ -911,6 +934,7 @@ func Read(h uint64, start, count uint64, buf unsafe.Pointer) error {
 		verr := vix.New(code, "Read", err)
 		if d.nbd != nil {
 			logx.Read.NFC().Warnf("Read %d sectors at %d of %s failed: error %d (%s): %v", count, start, d.path, int(code), code.Text(), err)
+			d.nbd.noteSessionEnded(err)
 		} else {
 			logx.Read.Warnf("Read %d sectors at %d of %s failed: error %d (%s): %v", count, start, d.path, int(code), code.Text(), err)
 		}
@@ -919,14 +943,6 @@ func Read(h uint64, start, count uint64, buf unsafe.Pointer) error {
 	}
 	d.account(int64(count*512), time.Since(t))
 	return nil
-}
-
-// modeLabel names a transport in log text: HotAdd, NBDSSL, NBD.
-func modeLabel(m transport.Mode) string {
-	if m == transport.HotAdd {
-		return "HotAdd"
-	}
-	return strings.ToUpper(string(m))
 }
 
 // readAt reads len(p) bytes at byte offset off through the disk's transport.
@@ -1008,12 +1024,11 @@ func TransportMode(h uint64) (string, bool) {
 type Block struct{ Offset, Length uint64 }
 
 // QueryAllocated implements VixDiskLib_QueryAllocatedBlocks with the
-// reference's argument rules (HOTADD-0002). HotAdd asks the disk's host
-// over NFC, as the reference does (D-0036, NET-0002). When that is not
-// possible it answers from vCenter's allocation map (D-0035, HOTADD-0040),
-// rounded to chunks as the reference rounds them; without a map the
-// requested range, clipped to the disk, is reported as allocated: never
-// under-reporting data.
+// reference's argument rules (HOTADD-0002). Every transport asks the
+// disk's host over NFC, as the reference does (D-0036, NET-0002). When
+// that is not possible the requested range, clipped to the disk, is
+// reported as allocated (D-0056): never under-reporting data, and never
+// from vCenter's changed block tracking map.
 func QueryAllocated(h uint64, start, count, chunk uint64) ([]Block, error) {
 	d, err := getDisk(h, "QueryAllocatedBlocks")
 	if err != nil {
@@ -1041,18 +1056,8 @@ func QueryAllocated(h uint64, start, count, chunk uint64) ([]Block, error) {
 			d.path, start, count, chunk, len(bs), n)
 		return bs, nil
 	}
-	if areas, ok := d.allocated(); ok {
-		bs := clipToChunks(areas, start, end, chunk)
-		var n uint64
-		for _, b := range bs {
-			n += b.Length
-		}
-		logx.QueryAllocatedBlocks.Infof("%s: sectors %d+%d chunk %d: %d block(s), %d sectors in use",
-			d.path, start, count, chunk, len(bs), n)
-		return bs, nil
-	}
-	logx.QueryAllocatedBlocks.Infof("%s: sectors %d+%d chunk %d: 1 block of %d sectors (%s reports the range as allocated)",
-		d.path, start, count, chunk, end-start, modeLabel(d.mode))
+	logx.QueryAllocatedBlocks.Infof("%s: sectors %d+%d chunk %d: 1 block of %d sectors (the whole range: no map from the ESXi host)",
+		d.path, start, count, chunk, end-start)
 	return []Block{{Offset: start, Length: end - start}}, nil
 }
 

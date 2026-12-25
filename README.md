@@ -11,9 +11,10 @@ unsupported by design.
 > [!NOTE]
 > **From the author of OpenVDDK:** V2K Migrate, a free tool that moves
 > VMware VMs to Apache CloudStack and Proxmox VE and reads their disks
-> with OpenVDDK, is available as a beta download. What it does:
-> [v2kmigrate.com](https://v2kmigrate.com/). Download:
-> [get.v2kmigrate.com/beta7](https://get.v2kmigrate.com/beta7).
+> with OpenVDDK, is available as a beta. What it does:
+> [v2kmigrate.com](https://v2kmigrate.com/). To get it,
+> [sign up](https://v2kmigrate.com/#waitlist): the download link and how
+> to report issues come by email.
 
 It was written from public documentation, the facts any program needs to
 link against the library, and observation of what VMware's library visibly
@@ -24,10 +25,13 @@ learned is recorded in [docs/CLEAN-ROOM.md](docs/CLEAN-ROOM.md),
 
 ## Status
 
-This is the source of **OpenVDDK 0.7.4** (released 2026-10-29; release
-notes: [docs/RELEASE-NOTES-0.7.4.md](docs/RELEASE-NOTES-0.7.4.md)).
+This is the source of **OpenVDDK 0.7.7**, released 2026-12-24 (release notes:
+[docs/RELEASE-NOTES-0.7.7.md](docs/RELEASE-NOTES-0.7.7.md); 0.7.6 was released
+2026-12-07, [docs/RELEASE-NOTES-0.7.6.md](docs/RELEASE-NOTES-0.7.6.md)). The
+files of each GitHub release are built from that release's tag in this
+repository.
 
-A library built from this tree has a different file hash from the 0.7.4
+A library built from the 0.7.4 source has a different file hash from the 0.7.4
 library binary distributed before the source was published (SHA-256
 `785883f666cf2d7ad2b42df0d66325a5021f2338a7af6ca1a1ccc25ff5f806e1`): the
 Go module path changed to `github.com/openvddk/openvddk`, and the library
@@ -40,13 +44,12 @@ problems" below).
 
 ## What is supported
 
-- vSphere 6.7, 7.0, 8.0 and 9.1 (tested on 6.7 U3, 7.0.3, 8.0.3 and 9.1.1), through
+- vSphere 6.7, 7.0, 8.0 and 9.1 (tested on 6.7 U3, 7.0.3, 8.0.3 and 9.1.1;
+  ESXi 7.0 GA verified over NBDSSL and NBD on a user's host, and over
+  HotAdd, NBDSSL and NBD on our own), through
   vCenter and by signing in to an ESXi host directly, including a
   standalone host without vCenter
   ([docs/COMPATIBILITY-MATRIX.md](docs/COMPATIBILITY-MATRIX.md)).
-  The README inside the 0.7.4 download predates the 9.1.1 tests and lists
-  6.7, 7.0 and 8.0. Released files are not changed, so their published
-  checksums stay valid.
 - Transports HotAdd, NBDSSL and NBD, listed as `hotadd:nbdssl:nbd`
   (D-0039). HotAdd is used through vCenter.
 - Linux x86-64 with glibc 2.28 or newer.
@@ -151,6 +154,16 @@ OpenVDDK is a community project. It is provided under the Apache License
 without liability for damages (sections 7 and 8 of the licence). There is
 no guaranteed response time. Questions and problem reports go to the issue
 tracker; other enquiries to hello@openvddk.com.
+
+## Sponsors
+
+OpenVDDK is free and stays free. Sponsorship pays for the test lab, where
+every release is compared with VMware's library on real vSphere systems,
+and for maintainer time.
+
+[Become a sponsor](https://github.com/sponsors/openvddk)
+
+No sponsors yet. Yours could be the first name here.
 
 ## Licence
 

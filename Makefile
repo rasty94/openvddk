@@ -16,10 +16,11 @@
 #   make admin         build/bin/openvddk-admin (recovery utility, diagnostic bundle)
 #   make sbom          build/sbom.spdx.json: SPDX 2.3 SBOM of the library and
 #                      openvddk-admin (fails on a module without a reviewed license)
-#   make evalkit
-#                      binary kit: library, admin program, headers, example, guide (CONTRACT.md §127)
+#   make runtime
+#                      runtime kit: library, admin program, headers, example, guide (§127);
+#                      make evalkit is its old name
 #   make devkit
-#                      developer kit: the binary kit plus guide, examples and
+#                      developer kit: the runtime kit plus guide, examples and
 #                      pkg-config file (CONTRACT.md §129)
 
 SHELL       := /bin/bash
@@ -30,7 +31,7 @@ SONAME      := libvixDiskLib.so.8.0.3
 OUT         ?= build
 LIBDIR      := $(OUT)/lib
 BINDIR      := $(OUT)/bin
-VERSION     ?= 0.7.4
+VERSION     ?= 0.7.7
 COMMIT      ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo uncommitted)$(shell git diff --quiet HEAD 2>/dev/null || echo -dirty)
 
 export GOAMD64     := v1
@@ -49,13 +50,13 @@ CFLAGS_TEST := -std=gnu11 -O2 -g -Wall -Wextra -Werror -Iinclude
 
 LIB_SOURCES := $(shell find cabi internal include -type f) go.mod
 
-.PHONY: all check devkit lib vet fmt-check test race fuzz-smoke fuzz admin trace abi-gate conformance fork-test cabi-guard FORCE \
+.PHONY: all check devkit lib vet fmt-check test race fuzz-smoke fuzz admin trace abi-gate conformance fork-test gohost-test cabi-guard FORCE \
         differential reference-transcript ref-elf-facts layout ledger \
-        ledger-check repro env-report clean vixcopy consumer-selftest evalkit compat-header compat-build sbom headers
+        ledger-check repro env-report clean vixcopy consumer-selftest runtime evalkit compat-header compat-build sbom headers
 
 all: lib
 
-check: headers fmt-check vet cabi-guard test race lib abi-gate fork-test layout conformance vixcopy admin trace ledger-check sbom \
+check: headers fmt-check vet cabi-guard test race lib abi-gate fork-test gohost-test layout conformance vixcopy admin trace ledger-check sbom \
        compat-header compat-build
 
 # ---- library ---------------------------------------------------------------
@@ -164,13 +165,20 @@ $(BINDIR)/vixfuncs: tests/consumer/vixfuncs.c include/openvix/vixdisklib_abi.h $
 # library named by VIXTRACE_REAL; `ovxtool tracediff` compares two traces.
 trace: $(OUT)/trace/lib64/$(SONAME)
 
-$(OUT)/trace/lib64/$(SONAME): tests/trace/vixtrace.c include/openvix/vixdisklib_abi.h cabi/libvixDiskLib.map
+# Optional pass-throughs for the reference's three further internal exports,
+# which its own transport plugin needs under the tracer. They live outside
+# the public tree (D-0054); without the file the tracer forwards the 43
+# public functions only.
+TRACE_EXTRA := $(wildcard tools/private/trace/vixtrace-extra.c)
+
+$(OUT)/trace/lib64/$(SONAME): tests/trace/vixtrace.c include/openvix/vixdisklib_abi.h cabi/libvixDiskLib.map $(TRACE_EXTRA)
 	@mkdir -p $(OUT)/trace/lib64
-	@# The library's version map plus the reference's three internal exports,
-	@# which the tracer forwards for the reference's own plugin.
-	sed '/^VIXDISKLIB_6.0 {/,/^}/ s/^    VixDiskLib_Flush;/    VixDiskLib_Flush;\n    VixDiskLib_IsFaultEnabled_Func;\n    VixDiskLib_SetConfigOption;\n    VixDiskLib_SetInjectedFault;/' \
+	@# The library's version map plus the functions named by the JUMP lines of
+	@# TRACE_EXTRA, if there is one, in the VIXDISKLIB_6.0 node as in the reference.
+	sed -n 's/^JUMP(\([A-Za-z0-9_]*\),.*/    \1;/p' /dev/null $(TRACE_EXTRA) > $(OUT)/trace/extra.syms
+	sed -e '/^VIXDISKLIB_6.0 {/,/^}/{' -e '/^  global:$$/r $(OUT)/trace/extra.syms' -e '}' \
 	  cabi/libvixDiskLib.map > $(OUT)/trace/vixtrace.map
-	gcc $(CFLAGS_TEST) -fPIC -shared -o $@ $< -Wl,-soname,$(SONAME) \
+	gcc $(CFLAGS_TEST) -fPIC -shared -o $@ $< $(TRACE_EXTRA) -Wl,-soname,$(SONAME) \
 	  -Wl,--version-script=$(CURDIR)/$(OUT)/trace/vixtrace.map -ldl -lpthread
 	ln -sfn $(SONAME) $(OUT)/trace/lib64/libvixDiskLib.so.8
 	ln -sfn libvixDiskLib.so.8 $(OUT)/trace/lib64/libvixDiskLib.so
@@ -218,6 +226,17 @@ cabi-guard:
 fork-test: lib $(BINDIR)/forktest
 	$(BINDIR)/forktest $(CURDIR)/$(LIBDIR)/$(SONAME)
 
+# A consumer written in Go (issue #5): after InitEx its garbage collector must
+# still stop goroutines that run without function calls. Linked by SONAME.
+$(BINDIR)/gohost: tests/gohost/main.go tests/gohost/go.mod include/openvix/vixdisklib_abi.h $(LIBDIR)/$(SONAME)
+	@mkdir -p $(BINDIR)
+	cd tests/gohost && CGO_CFLAGS="-I$(CURDIR)/include" \
+	  CGO_LDFLAGS="-L$(CURDIR)/$(LIBDIR) -l:$(SONAME) -Wl,-rpath,$(CURDIR)/$(LIBDIR)" \
+	  go build -o $(CURDIR)/$@ .
+
+gohost-test: lib $(BINDIR)/gohost
+	$(BINDIR)/gohost
+
 conformance: lib $(BINDIR)/conformance $(BINDIR)/ovxtool
 	@rm -rf $(OUT)/conformance && mkdir -p $(OUT)/conformance
 	cd $(OUT)/conformance && $(CURDIR)/$(BINDIR)/conformance \
@@ -243,9 +262,15 @@ reference-transcript: differential
 	sed -E 's/info\.text="([^"\\]|\\.)*"/info.text=<omitted>/' \
 	  $(OUT)/differential/reference.txt > $(GENERATION)/reference-transcript.txt
 
+# Private: the reference's ELF facts. The public file lists only the
+# manifest's functions among the exports and counts the others (D-0054);
+# the full facts are kept outside the public tree, when that directory exists.
 ref-elf-facts: $(BINDIR)/ovxtool
 	@test -n "$${OPENVIX_REF_DIR:-}" || { echo "OPENVIX_REF_DIR not set"; exit 2; }
-	$(BINDIR)/ovxtool elf-facts $$OPENVIX_REF_DIR/lib64/$(SONAME) > $(GENERATION)/reference-elf.json
+	$(BINDIR)/ovxtool elf-facts -manifest $(GENERATION)/manifest.json \
+	  $$OPENVIX_REF_DIR/lib64/$(SONAME) > $(GENERATION)/reference-elf.json
+	if [ -d tools/private ]; then mkdir -p tools/private/$(GENERATION) && \
+	  $(BINDIR)/ovxtool elf-facts $$OPENVIX_REF_DIR/lib64/$(SONAME) > tools/private/$(GENERATION)/reference-elf.json; fi
 
 # ---- ledger ----------------------------------------------------------------
 
@@ -287,11 +312,13 @@ repro:
 	cmp $(OUT)/repro-a/lib/$(SONAME) $(OUT)/repro-b/lib/$(SONAME)
 	@echo "repro: identical $$(sha256sum $(OUT)/repro-a/lib/$(SONAME) | cut -d' ' -f1)"
 
-# ---- binary kit (§127) -------------------------------------------------------
+# ---- runtime kit (§127) ------------------------------------------------------
 
 
-evalkit: check repro env-report admin
+runtime: check repro env-report admin
 	tools/evalkit.sh $(OUT) $(VERSION) $(COMMIT)
+
+evalkit: runtime
 
 # ---- developer kit (§129) ----------------------------------------------------
 

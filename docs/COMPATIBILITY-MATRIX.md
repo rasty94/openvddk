@@ -1,4 +1,4 @@
-# Compatibility matrix — OpenVDDK 0.7.4
+# Compatibility matrix — OpenVDDK 0.7.7
 
 Where OpenVDDK has been tested, and with what. "Verified" means compared
 with VMware's library on the same inputs, with identical data and the same
@@ -6,9 +6,20 @@ answers, in the records named (docs/observations/). Function-level ABI
 coverage is in `COMPATIBILITY.md`; the full test lists are
 `docs/HOTADD-QUALIFICATION.md` and `docs/NBD-QUALIFICATION.md`.
 
-Status: 2026-10-29, 0.7.4 (released 2026-10-29 from `main`; signing in to an ESXi
-host directly is new in 0.7.4, the other rows were last changed for 0.7.1). The HotAdd-only
+Status: 2026-12-24, 0.7.7. The results below were measured on 0.7.5 and earlier
+unless a row names another version (the 0.7.5 status: 2026-11-23, released
+2026-11-22 from `main`). Changed in 0.7.5 against
+0.7.4: vSphere 9.1.1 (tested after 0.7.4 was released), encrypted VMs over NBD
+(0.7.5), and ESXi 7.0 GA, verified on 0.7.5 by the reporter of
+openvddk/openvddk#1 and on a 7.0 GA host of our own, directly and through vCenter,
+on 2026-11-23. Signing in to an ESXi host directly is new in 0.7.4. The HotAdd-only
 line (`release/hotadd`, 0.6.x) is retired (D-0044).
+
+0.7.6 and 0.7.7 did not change how disks are read, so the results below still
+apply. 0.7.7 changes only the allocated-blocks answer when OpenVDDK cannot
+obtain a disk's allocation map from the ESXi host (openvddk/openvddk#14); its
+release candidate was checked again through vCenter on 7.0 Update 3 and
+8.0 Update 3, in nested labs (NBD-0037, NBD-0038).
 
 ## Interface and platform
 
@@ -16,7 +27,7 @@ line (`release/hotadd`, 0.6.x) is retired (D-0044).
 |---|---|---|
 | ABI | VixDiskLib 8.0.3 (`libvixDiskLib.so.8.0.3`) | drop-in; programs written against 8.0.3 need no change (`COMPATIBILITY.md`) |
 | Operating system | Linux x86-64, glibc 2.28 or newer | built in an Enterprise Linux 8 container; depends on nothing but glibc |
-| Tested reader systems | AlmaLinux 9.8 (all transports); Debian 13 live (HotAdd, a worker without a disk of its own, HOTADD-0036); Ubuntu 24.04 as a KVM instance outside vSphere (NBDSSL, NBD; NBD-0020 to NBD-0022) | outside a VMware virtual machine HotAdd is skipped for the next listed transport, as VMware's library skips it (NBD-0021) |
+| Tested reader systems | AlmaLinux 9.8 (all transports); Debian 13 live (HotAdd, a VM without a disk of its own, HOTADD-0036); Ubuntu 24.04 as a KVM instance outside vSphere (NBDSSL, NBD; NBD-0020 to NBD-0022) | outside a VMware virtual machine HotAdd is skipped for the next listed transport, as VMware's library skips it (NBD-0021) |
 | Transports | HotAdd, NBDSSL, NBD (listed in that order) | SAN and local file access are not supported (D-0039); a consumer's transport list is read as VMware's library reads it, every ordered list of the five names verified inside and outside vSphere (NBD-0021) |
 | Writing | not supported | read-only by design (D-0027) |
 
@@ -27,6 +38,7 @@ line (`release/hotadd`, 0.6.x) is retired (D-0044).
 | 9.1.1 | vCenter b25712839, ESXi b25714478 | verified through vCenter: changed blocks (CBT) and whole disks read the same bytes as VDDK 8.0.3 (2026-11-02) | verified, through vCenter and directly on a standalone ESXi host (same check) | verified (same check) | VDDK 8.0.3 |
 | 8.0.3 | vCenter b25600417, ESXi b25595708 | verified (the ENV-80 rows of HOTADD-QUALIFICATION) | verified (NBD-0006, NBD-0007) | verified (NBD-0006, NBD-0007) | VDDK 8.0.3 |
 | 7.0.3 | vCenter b20990077 with ESXi b20328353; vCenter b19234570 with ESXi 7.0 U3c b19193900 | verified (the ENV-70A and ENV-70B rows of HOTADD-QUALIFICATION; HOTADD-0047 to -0051) | verified (NBD-0001 to -0004, -0009 to -0013) | verified (same) | VDDK 8.0.3 |
+| 7.0 GA | ESXi 7.0.0 b15843807: the standalone host of the reporter of openvddk/openvddk#1; our own host (nested, from a public installer image), directly and managed by vCenter 7.0.3 b19234570; with 0.7.5 | verified on our host through vCenter: whole reads on NFS and VMFS with the same SHA-256 as VDDK 8.0.3, allocated blocks and changed blocks the same (2026-11-23, NBD-0032) | verified by the reporter: whole reads of both disks of a test VM with the same SHA-256 as VMware's library on the same host, the host's NFC version 5 in the log, and a complete warm migration from that host (2026-11-23; [openvddk/openvddk#1](https://github.com/openvddk/openvddk/issues/1#issuecomment-7093609781)); verified on our host, directly and through vCenter: the same data and answers as VDDK 8.0.3 on NFS and VMFS, changed blocks, virt-v2v (NBD-0032) | verified (same) | VMware's library (the reporter's); VDDK 8.0.3 (ours) |
 | 6.7 Update 3 | vCenter b17137327 and b16046713 with ESXi b14320388 | verified (HOTADD-0045 to -0047) | verified (NBD-0005, -0008, -0010, -0011) | verified (same) | VDDK 8.0.3 since 2026-10-26 (D-0046; virt-v2v and HotAdd failed-Open rechecked, NBD-0029); VDDK 7.0.3 before |
 | 6.5 and older | — | not supported for now | not supported | not supported | — |
 
@@ -35,7 +47,8 @@ line (`release/hotadd`, 0.6.x) is retired (D-0044).
 | Signed in to | HotAdd | NBDSSL | NBD | Records |
 |---|---|---|---|---|
 | vCenter | verified (above) | verified (above) | verified (above) | above |
-| An ESXi host directly, from 0.7.4: ESXi 6.7 U3 b14320388 and 7.0 U3c b19193900 (managed by a vCenter, and 7.0 also with no vCenter managing it) | not used by OpenVDDK on such a connection; VMware's library uses it when the worker runs on that host (a known difference, D-0052) | verified (NBD-0031) | verified (NBD-0031) | NET-0005, D-0052 |
+| An ESXi host directly, from 0.7.4: ESXi 6.7 U3 b14320388 and 7.0 U3c b19193900 (managed by a vCenter, and 7.0 also with no vCenter managing it) | not used by OpenVDDK on such a connection; VMware's library uses it when it runs in a VM on that host (a known difference, D-0052) | verified (NBD-0031) | verified (NBD-0031) | NET-0005, D-0052 |
+| An ESXi 7.0.0 GA b15843807 host that no vCenter manages, from 0.7.5 (the reporter's host and our own) | not used (as above) | verified by the reporter and on our host | verified by the reporter and on our host | NBD-0032, [openvddk/openvddk#1](https://github.com/openvddk/openvddk/issues/1#issuecomment-7093609781) |
 | An ESXi 8.0.3 b24677879 host that no vCenter manages | not used (as above) | verified (NBD-0031) | verified (NBD-0031) | NET-0005; with the "vSphere 8 Hypervisor" licence the host refuses API writes, and reads, allocation queries and the access calls work with both libraries |
 
 On a direct connection the program names the VM and the snapshot by the
@@ -50,7 +63,7 @@ PrepareForAccess and EndAccess answer 20 there, as VMware's library does.
 | VMFS 6, iSCSI (shared) | verified | verified | including a RAM-backed LUN |
 | VMFS 6, local | verified | verified | |
 | VMFS 6, Fibre Channel | not tested | not tested | |
-| NFS v3 (a storage array; a Linux server) | verified | verified | HotAdd through another host than the source VM's can stun the source VM (a vSphere issue; keep the worker on the same host) |
+| NFS v3 (a storage array; a Linux server) | verified | verified | HotAdd through another host than the source VM's can stun the source VM (a vSphere issue; keep the VM running OpenVDDK on the same host) |
 | NFS 4.1 (a storage array) | verified (HOTADD-0020) | not tested | |
 | vSAN, vVols | not tested | not tested | |
 
@@ -64,7 +77,7 @@ PrepareForAccess and EndAccess answer 20 there, as VMware's library does.
 | Odd sizes (not a multiple of 1 MiB) and over 2 TiB (3 TiB) | verified (A9) |
 | Virtual-mode raw device mapping | verified, all transports (HOTADD-0051, NBD-0012) |
 | Independent disks, physical-mode RDMs | refused as VMware refuses them: not a disk of the VM, 13 (1 with `nbd` alone) |
-| Encrypted VMs | refused (13); comparison with VMware open (A11, needs a key provider the lab hosts could not use) |
+| Encrypted VMs (vSphere 7.0.3, VM Encryption) | NBDSSL: verified, the same data as VMware's library; NBD: from 0.7.5 read over an encrypted NFC stream, as VMware's library does, while the transport is reported as NBD (0.7.4 was refused with 13; NBD-0034); HotAdd through a proxy that is not itself encrypted: refused with 13 by both libraries |
 
 ## Applications
 
@@ -80,7 +93,10 @@ PrepareForAccess and EndAccess answer 20 there, as VMware's library does.
 - HotAdd: the reader is a VM in the same vCenter, on a host that sees the
   source datastore, with a BIOS UUID of its own (or other transports listed
   after `hotadd`), free PVSCSI slots, and an LVM configuration that leaves
-  attached disks alone (`evalkit/README.md`).
+  attached disks alone (`evalkit/README.md`). For the allocated-blocks query
+  it also needs TCP 902 to the source VM's ESXi host (or its vSphere Backup
+  NFC address); without the host's map every query reports the whole
+  requested range (0.7.7).
 - NBDSSL and NBD: HTTPS to vCenter and TCP 902 to the source VM's ESXi host
   (or its vSphere Backup NFC address); any Linux machine. For NBDSSL speed
   the reader's CPU needs AES instructions; a reader VM should get the
