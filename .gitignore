@@ -6,3 +6,4 @@ conformance-work/
 *.out
 .vscode/
 .idea/
+graphify-out/
